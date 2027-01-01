@@ -1,0 +1,188 @@
+import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+import '../main.dart';
+
+class MarketplacePage extends StatefulWidget {
+  const MarketplacePage({super.key});
+  @override
+  State<MarketplacePage> createState() => _MarketplacePageState();
+}
+
+class _MarketplacePageState extends State<MarketplacePage> {
+  int _tab = 0;
+  String _search = '';
+  late Future<List<Map<String, dynamic>>> _listings;
+  @override
+  void initState() { super.initState(); _listings = _loadListings(); }
+
+  Future<List<Map<String, dynamic>>> _loadListings() async {
+    final rows = await supabase.from('listings')
+      .select('id,title,description,price,condition,created_at,profiles(display_name),listing_images(image_url,sort_order)')
+      .eq('status', 'active').order('created_at', ascending: false).limit(100);
+    return List<Map<String, dynamic>>.from(rows);
+  }
+
+  Future<void> _refresh() async { setState(() => _listings = _loadListings()); await _listings; }
+
+  Future<void> _showCreateListing() async {
+    final created = await showModalBottomSheet<bool>(
+      context: context, isScrollControlled: true, backgroundColor: Colors.transparent,
+      builder: (_) => const CreateListingSheet());
+    if (created == true) await _refresh();
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('سوقي في جيبي', style: TextStyle(fontWeight: FontWeight.bold)),
+      actions: [IconButton(tooltip: 'تسجيل الخروج', onPressed: () async => supabase.auth.signOut(), icon: const Icon(Icons.logout))]),
+    floatingActionButton: _tab == 0 ? FloatingActionButton.extended(
+      onPressed: _showCreateListing, backgroundColor: const Color(0xFF126B50), foregroundColor: Colors.white,
+      icon: const Icon(Icons.add), label: const Text('أضف إعلاناً')) : null,
+    bottomNavigationBar: NavigationBar(selectedIndex: _tab, onDestinationSelected: (v) => setState(() => _tab = v),
+      destinations: const [
+        NavigationDestination(icon: Icon(Icons.storefront_outlined), selectedIcon: Icon(Icons.storefront), label: 'الرئيسية'),
+        NavigationDestination(icon: Icon(Icons.favorite_border), selectedIcon: Icon(Icons.favorite), label: 'المفضلة'),
+        NavigationDestination(icon: Icon(Icons.person_outline), selectedIcon: Icon(Icons.person), label: 'حسابي'),
+      ]),
+    body: _tab == 0 ? _home() : _tab == 1
+      ? const Center(child: Text('ستظهر إعلاناتك المفضلة هنا قريباً.')) : _account(),
+  );
+
+  Widget _home() => RefreshIndicator(onRefresh: _refresh, child: ListView(
+    padding: const EdgeInsets.fromLTRB(16, 12, 16, 100), children: [
+      TextField(onChanged: (v) => setState(() => _search = v.trim().toLowerCase()),
+        decoration: const InputDecoration(hintText: 'ابحث عن سيارة، هاتف، عقار...', prefixIcon: Icon(Icons.search))),
+      const SizedBox(height: 18),
+      const Text('أحدث الإعلانات', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+      const SizedBox(height: 12),
+      FutureBuilder<List<Map<String, dynamic>>>(future: _listings, builder: (context, snapshot) {
+        if (snapshot.connectionState == ConnectionState.waiting) return const Center(child: Padding(
+          padding: EdgeInsets.all(30), child: CircularProgressIndicator()));
+        if (snapshot.hasError) return const Padding(padding: EdgeInsets.all(24),
+          child: Text('تعذر تحميل الإعلانات. اسحب للتحديث.', textAlign: TextAlign.center));
+        final items = (snapshot.data ?? []).where((x) =>
+          (x['title'] ?? '').toString().toLowerCase().contains(_search)).toList();
+        if (items.isEmpty) return const Padding(padding: EdgeInsets.all(28),
+          child: Text('لا توجد إعلانات حالياً. كن أول من يضيف إعلاناً!', textAlign: TextAlign.center));
+        return GridView.builder(shrinkWrap: true, physics: const NeverScrollableScrollPhysics(),
+          itemCount: items.length,
+          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: 2, childAspectRatio: .76, crossAxisSpacing: 12, mainAxisSpacing: 12),
+          itemBuilder: (context, i) => _listingCard(items[i]));
+      }),
+    ]));
+
+  Widget _listingCard(Map<String, dynamic> item) {
+    final images = item['listing_images'] as List? ?? [];
+    final url = images.isNotEmpty ? images.first['image_url']?.toString() : null;
+    return Card(clipBehavior: Clip.antiAlias, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Expanded(child: url == null || url.isEmpty
+        ? const ColoredBox(color: Color(0xFFE8EFEB), child: Center(child: Icon(Icons.image_outlined, size: 48)))
+        : Image.network(url, fit: BoxFit.cover, errorBuilder: (_, __, ___) => const Icon(Icons.broken_image_outlined))),
+      Padding(padding: const EdgeInsets.all(10), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(item['title']?.toString() ?? '', maxLines: 2, overflow: TextOverflow.ellipsis,
+          style: const TextStyle(fontWeight: FontWeight.w600)),
+        const SizedBox(height: 5),
+        Text('${item['price']} جنيه سوداني', style: const TextStyle(color: Color(0xFF126B50), fontWeight: FontWeight.bold)),
+        Text(item['condition'] == 'new' ? 'جديد' : 'مستعمل', style: const TextStyle(color: Colors.black54, fontSize: 12)),
+      ])),
+    ]));
+  }
+
+  Widget _account() {
+    final user = supabase.auth.currentUser;
+    return Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
+      const CircleAvatar(radius: 34, child: Icon(Icons.person, size: 36)),
+      const SizedBox(height: 12), Text(user?.email ?? ''),
+      const SizedBox(height: 20),
+      OutlinedButton.icon(onPressed: () async => supabase.auth.signOut(),
+        icon: const Icon(Icons.logout), label: const Text('تسجيل الخروج')),
+    ]));
+  }
+}
+
+class CreateListingSheet extends StatefulWidget {
+  const CreateListingSheet({super.key});
+  @override
+  State<CreateListingSheet> createState() => _CreateListingSheetState();
+}
+class _CreateListingSheetState extends State<CreateListingSheet> {
+  final _formKey = GlobalKey<FormState>();
+  final _title = TextEditingController(), _description = TextEditingController(), _price = TextEditingController();
+  bool _busy = false;
+  String _condition = 'used';
+  String? _categoryId, _cityId;
+  List<Map<String, dynamic>> _categories = [], _cities = [];
+
+  @override
+  void initState() { super.initState(); _loadOptions(); }
+  @override
+  void dispose() { _title.dispose(); _description.dispose(); _price.dispose(); super.dispose(); }
+
+  Future<void> _loadOptions() async {
+    try {
+      final results = await Future.wait([
+        supabase.from('categories').select('id,name_ar').order('name_ar'),
+        supabase.from('cities').select('id,name_ar').order('name_ar'),
+      ]);
+      if (mounted) setState(() {
+        _categories = List<Map<String, dynamic>>.from(results[0]);
+        _cities = List<Map<String, dynamic>>.from(results[1]);
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _save() async {
+    if (!_formKey.currentState!.validate()) return;
+    final user = supabase.auth.currentUser;
+    if (user == null) return;
+    setState(() => _busy = true);
+    try {
+      await supabase.from('listings').insert({
+        'seller_id': user.id, 'title': _title.text.trim(),
+        'description': _description.text.trim(), 'price': num.parse(_price.text.trim()),
+        'condition': _condition, 'category_id': _categoryId, 'city_id': _cityId,
+      });
+      if (mounted) Navigator.pop(context, true);
+    } on PostgrestException catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تعذر نشر الإعلان. حاول مرة أخرى.')));
+    } finally { if (mounted) setState(() => _busy = false); }
+  }
+
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: EdgeInsets.fromLTRB(20, 20, 20, MediaQuery.of(context).viewInsets.bottom + 24),
+    decoration: const BoxDecoration(color: Colors.white, borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+    child: SafeArea(child: SingleChildScrollView(child: Form(key: _formKey, child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+        const Text('إضافة إعلان جديد', style: TextStyle(fontSize: 21, fontWeight: FontWeight.bold)),
+        const SizedBox(height: 16),
+        TextFormField(controller: _title, decoration: const InputDecoration(labelText: 'عنوان الإعلان'),
+          validator: (v) => v == null || v.trim().length < 3 ? 'اكتب عنواناً واضحاً' : null),
+        const SizedBox(height: 12),
+        TextFormField(controller: _description, maxLines: 3, decoration: const InputDecoration(labelText: 'وصف الإعلان')),
+        const SizedBox(height: 12),
+        TextFormField(controller: _price, keyboardType: TextInputType.number,
+          decoration: const InputDecoration(labelText: 'السعر بالجنيه السوداني'),
+          validator: (v) { final n = num.tryParse(v ?? ''); return n == null || n < 0 ? 'أدخل سعراً صحيحاً' : null; }),
+        const SizedBox(height: 12),
+        DropdownButtonFormField<String>(value: _condition, decoration: const InputDecoration(labelText: 'الحالة'),
+          items: const [DropdownMenuItem(value: 'new', child: Text('جديد')), DropdownMenuItem(value: 'used', child: Text('مستعمل'))],
+          onChanged: (v) => setState(() => _condition = v ?? 'used')),
+        const SizedBox(height: 12),
+        DropdownButtonFormField<String>(value: _categoryId, decoration: const InputDecoration(labelText: 'القسم (اختياري)'),
+          items: _categories.map((c) => DropdownMenuItem<String>(value: c['id'].toString(), child: Text(c['name_ar'].toString()))).toList(),
+          onChanged: (v) => setState(() => _categoryId = v)),
+        const SizedBox(height: 12),
+        DropdownButtonFormField<String>(value: _cityId, decoration: const InputDecoration(labelText: 'المدينة (اختياري)'),
+          items: _cities.map((c) => DropdownMenuItem<String>(value: c['id'].toString(), child: Text(c['name_ar'].toString()))).toList(),
+          onChanged: (v) => setState(() => _cityId = v)),
+        const SizedBox(height: 18),
+        FilledButton(onPressed: _busy ? null : _save,
+          child: _busy ? const CircularProgressIndicator() : const Text('نشر الإعلان')),
+      ],
+    )))),
+  );
+}
