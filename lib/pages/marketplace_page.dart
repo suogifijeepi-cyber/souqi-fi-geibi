@@ -196,13 +196,7 @@ class _MarketplacePageState extends State<MarketplacePage> {
 
   Widget _account() {
     final user = supabase.auth.currentUser;
-    return Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
-      const CircleAvatar(radius: 34, child: Icon(Icons.person, size: 36)),
-      const SizedBox(height: 12), Text(user?.email ?? ''),
-      const SizedBox(height: 20),
-      OutlinedButton.icon(onPressed: () async => supabase.auth.signOut(),
-        icon: const Icon(Icons.logout), label: const Text('تسجيل الخروج')),
-    ]));
+    return MyListingsPanel(email: user?.email ?? '');
   }
 }
 
@@ -306,5 +300,77 @@ class _CreateListingSheetState extends State<CreateListingSheet> {
           child: _busy ? const CircularProgressIndicator() : const Text('نشر الإعلان')),
       ],
     )))),
+  );
+}
+
+
+class MyListingsPanel extends StatefulWidget {
+  final String email;
+  const MyListingsPanel({super.key, required this.email});
+  @override
+  State<MyListingsPanel> createState() => _MyListingsPanelState();
+}
+
+class _MyListingsPanelState extends State<MyListingsPanel> {
+  late Future<List<Map<String, dynamic>>> _items;
+  @override
+  void initState() { super.initState(); _items = _load(); }
+  Future<List<Map<String, dynamic>>> _load() async {
+    final rows = await supabase.from('listings')
+      .select('id,title,price,status,created_at,listing_images(image_url)')
+      .eq('seller_id', supabase.auth.currentUser!.id)
+      .order('created_at', ascending: false);
+    return List<Map<String, dynamic>>.from(rows);
+  }
+  Future<void> _changeStatus(String id, String status) async {
+    try {
+      await supabase.from('listings').update({'status': status}).eq('id', id);
+      if (mounted) setState(() => _items = _load());
+    } on PostgrestException catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+    }
+  }
+  @override
+  Widget build(BuildContext context) => FutureBuilder<List<Map<String, dynamic>>>(
+    future: _items,
+    builder: (context, snapshot) {
+      if (snapshot.connectionState == ConnectionState.waiting) return const Center(child: CircularProgressIndicator());
+      if (snapshot.hasError) return const Center(child: Text('تعذر تحميل إعلاناتك.'));
+      final rows = snapshot.data ?? [];
+      return ListView(padding: const EdgeInsets.all(16), children: [
+        Row(children: [
+          const CircleAvatar(radius: 27, child: Icon(Icons.person)),
+          const SizedBox(width: 12),
+          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            const Text('حسابي', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+            Text(widget.email, style: const TextStyle(color: Colors.black54)),
+          ])),
+          IconButton(tooltip: 'تسجيل الخروج', onPressed: () async => supabase.auth.signOut(), icon: const Icon(Icons.logout)),
+        ]),
+        const SizedBox(height: 22),
+        Text('إعلاناتي (${rows.length})', style: const TextStyle(fontSize: 19, fontWeight: FontWeight.bold)),
+        const SizedBox(height: 10),
+        if (rows.isEmpty) const Padding(padding: EdgeInsets.all(24), child: Text('لم تنشر أي إعلان بعد.', textAlign: TextAlign.center)),
+        ...rows.map((item) {
+          final status = item['status'].toString();
+          final imageRows = item['listing_images'] as List? ?? [];
+          final image = imageRows.isNotEmpty ? imageRows.first['image_url']?.toString() : null;
+          return Card(child: ListTile(
+            leading: image == null ? const CircleAvatar(child: Icon(Icons.inventory_2_outlined))
+              : ClipRRect(borderRadius: BorderRadius.circular(8), child: Image.network(image, width: 48, height: 48, fit: BoxFit.cover)),
+            title: Text(item['title']?.toString() ?? '', maxLines: 1, overflow: TextOverflow.ellipsis),
+            subtitle: Text('${item['price']} جنيه سوداني • ${status == 'active' ? 'نشط' : status == 'sold' ? 'تم البيع' : status}'),
+            trailing: PopupMenuButton<String>(
+              onSelected: (v) => _changeStatus(item['id'].toString(), v),
+              itemBuilder: (_) => const [
+                PopupMenuItem(value: 'active', child: Text('إعادة تنشيط')),
+                PopupMenuItem(value: 'sold', child: Text('تم البيع')),
+                PopupMenuItem(value: 'archived', child: Text('أرشفة الإعلان')),
+              ],
+            ),
+          ));
+        }),
+      ]);
+    },
   );
 }
