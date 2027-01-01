@@ -371,6 +371,54 @@ class _MyListingsPanelState extends State<MyListingsPanel> {
       .order('created_at', ascending: false);
     return List<Map<String, dynamic>>.from(rows);
   }
+  Future<void> _deleteListing(String id) async {
+    final confirmed = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
+      title: const Text('حذف الإعلان؟'),
+      content: const Text('لن تتمكن من استعادة الإعلان بعد حذفه.'),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
+        FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('حذف')),
+      ],
+    ));
+    if (confirmed != true) return;
+    try {
+      final deleted = await supabase.from('listings').delete().eq('id', id).select('id');
+      if (!mounted) return;
+      setState(() => _items = _load());
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(
+        deleted.isEmpty ? 'لم يتم الحذف؛ تحقق من صلاحيات الإعلان.' : 'تم حذف الإعلان.')));
+    } on PostgrestException catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تعذر حذف الإعلان.')));
+    }
+  }
+
+  Future<void> _editProfile() async {
+    final user = supabase.auth.currentUser;
+    if (user == null) return;
+    final nameController = TextEditingController();
+    try {
+      final profile = await supabase.from('profiles').select('display_name').eq('id', user.id).maybeSingle();
+      nameController.text = profile?['display_name']?.toString() ?? '';
+      if (!mounted) return;
+      final name = await showDialog<String>(context: context, builder: (ctx) => AlertDialog(
+        title: const Text('تعديل الاسم'),
+        content: TextField(controller: nameController, autofocus: true, maxLength: 60,
+          decoration: const InputDecoration(labelText: 'الاسم الظاهر')),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, nameController.text.trim()), child: const Text('حفظ')),
+        ],
+      ));
+      if (name == null || name.isEmpty || name.length > 60) return;
+      await supabase.from('profiles').upsert({'id': user.id, 'display_name': name});
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تم تحديث الاسم.')));
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تعذر تحديث الملف الشخصي.')));
+    } finally { nameController.dispose(); }
+  }
+
   Future<void> _changeStatus(String id, String status) async {
     try {
       final changed = await supabase.from('listings').update({'status': status}).eq('id', id).select('id');
@@ -397,6 +445,7 @@ class _MyListingsPanelState extends State<MyListingsPanel> {
             const Text('حسابي', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
             Text(widget.email, style: const TextStyle(color: Colors.black54)),
           ])),
+          IconButton(tooltip: 'تعديل الملف الشخصي', onPressed: _editProfile, icon: const Icon(Icons.edit_outlined)),
           IconButton(tooltip: 'تسجيل الخروج', onPressed: () async => supabase.auth.signOut(), icon: const Icon(Icons.logout)),
         ]),
         const SizedBox(height: 22),
@@ -413,11 +462,16 @@ class _MyListingsPanelState extends State<MyListingsPanel> {
             title: Text(item['title']?.toString() ?? '', maxLines: 1, overflow: TextOverflow.ellipsis),
             subtitle: Text('${item['price']} جنيه سوداني • ${status == 'active' ? 'نشط' : status == 'sold' ? 'تم البيع' : status}'),
             trailing: PopupMenuButton<String>(
-              onSelected: (v) => _changeStatus(item['id'].toString(), v),
+              onSelected: (v) {
+                if (v == 'delete') { _deleteListing(item['id'].toString()); }
+                else { _changeStatus(item['id'].toString(), v); }
+              },
               itemBuilder: (_) => const [
                 PopupMenuItem(value: 'active', child: Text('إعادة تنشيط')),
                 PopupMenuItem(value: 'sold', child: Text('تم البيع')),
                 PopupMenuItem(value: 'archived', child: Text('أرشفة الإعلان')),
+                PopupMenuDivider(),
+                PopupMenuItem(value: 'delete', child: Text('حذف الإعلان')),
               ],
             ),
           ));
