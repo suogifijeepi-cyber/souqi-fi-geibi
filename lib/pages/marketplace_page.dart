@@ -289,6 +289,87 @@ class _MarketplacePageState extends State<MarketplacePage> {
   }
 }
 
+class EditListingSheet extends StatefulWidget {
+  final Map<String, dynamic> listing;
+  const EditListingSheet({super.key, required this.listing});
+  @override
+  State<EditListingSheet> createState() => _EditListingSheetState();
+}
+class _EditListingSheetState extends State<EditListingSheet> {
+  final _formKey = GlobalKey<FormState>();
+  late final TextEditingController _title, _description, _price;
+  bool _busy = false;
+  String _condition = 'used';
+  String? _categoryId, _cityId;
+  List<Map<String,dynamic>> _categories = [], _cities = [];
+  @override
+  void initState() {
+    super.initState();
+    _title = TextEditingController(text: widget.listing['title']?.toString() ?? '');
+    _description = TextEditingController(text: widget.listing['description']?.toString() ?? '');
+    _price = TextEditingController(text: widget.listing['price']?.toString() ?? '');
+    _condition = widget.listing['condition']?.toString() ?? 'used';
+    _categoryId = widget.listing['category_id']?.toString();
+    _cityId = widget.listing['city_id']?.toString();
+    _loadOptions();
+  }
+  @override
+  void dispose() { _title.dispose(); _description.dispose(); _price.dispose(); super.dispose(); }
+  Future<void> _loadOptions() async {
+    try {
+      final r = await Future.wait([
+        supabase.from('categories').select('id,name_ar').order('name_ar'),
+        supabase.from('cities').select('id,name_ar').order('name_ar'),
+      ]);
+      if (mounted) setState(() {
+        _categories = List<Map<String,dynamic>>.from(r[0]);
+        _cities = List<Map<String,dynamic>>.from(r[1]);
+      });
+    } catch (_) {}
+  }
+  Future<void> _save() async {
+    if (!_formKey.currentState!.validate()) return;
+    setState(() => _busy = true);
+    try {
+      final result = await supabase.from('listings').update({
+        'title': _title.text.trim(), 'description': _description.text.trim(),
+        'price': num.parse(_price.text.trim()), 'condition': _condition,
+        'category_id': _categoryId, 'city_id': _cityId,
+      }).eq('id', widget.listing['id'].toString()).select('id');
+      if (!mounted) return;
+      if (result.isNotEmpty) { Navigator.pop(context, true); }
+      else { ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('لم يتم تعديل الإعلان. تحقق من الصلاحيات.'))); }
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تعذر حفظ التعديلات. حاول مرة أخرى.')));
+    } finally { if (mounted) setState(() => _busy = false); }
+  }
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: EdgeInsets.fromLTRB(18, 18, 18, MediaQuery.of(context).viewInsets.bottom + 20),
+    child: SafeArea(child: SingleChildScrollView(child: Form(key: _formKey, child: Column(
+      mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        const Text('تعديل الإعلان', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+        TextFormField(controller: _title, decoration: const InputDecoration(labelText: 'العنوان'),
+          validator: (v) => v == null || v.trim().length < 3 || v.trim().length > 100 ? 'العنوان بين 3 و100 حرف' : null),
+        TextFormField(controller: _description, maxLines: 3, maxLength: 1000, decoration: const InputDecoration(labelText: 'الوصف')),
+        TextFormField(controller: _price, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'السعر بالجنيه السوداني'),
+          validator: (v) { final n = num.tryParse(v ?? ''); return n == null || n < 0 ? 'أدخل سعراً صحيحاً' : null; }),
+        DropdownButtonFormField<String>(value: _condition, decoration: const InputDecoration(labelText: 'الحالة'),
+          items: const [DropdownMenuItem(value: 'new', child: Text('جديد')), DropdownMenuItem(value: 'used', child: Text('مستعمل'))],
+          onChanged: (v) => setState(() => _condition = v ?? 'used')),
+        DropdownButtonFormField<String>(value: _categoryId, decoration: const InputDecoration(labelText: 'القسم'),
+          items: [const DropdownMenuItem<String>(value: null, child: Text('بدون قسم')), ..._categories.map((x) => DropdownMenuItem<String>(value: x['id'].toString(), child: Text(x['name_ar'].toString())))],
+          onChanged: (v) => setState(() => _categoryId = v)),
+        DropdownButtonFormField<String>(value: _cityId, decoration: const InputDecoration(labelText: 'المدينة'),
+          items: [const DropdownMenuItem<String>(value: null, child: Text('بدون مدينة')), ..._cities.map((x) => DropdownMenuItem<String>(value: x['id'].toString(), child: Text(x['name_ar'].toString())))],
+          onChanged: (v) => setState(() => _cityId = v)),
+        const SizedBox(height: 14),
+        FilledButton(onPressed: _busy ? null : _save, child: _busy ? const CircularProgressIndicator() : const Text('حفظ التعديلات')),
+      ],
+    )))),
+  );
+}
+
 class CreateListingSheet extends StatefulWidget {
   const CreateListingSheet({super.key});
   @override
@@ -417,11 +498,17 @@ class _MyListingsPanelState extends State<MyListingsPanel> {
   void initState() { super.initState(); _items = _load(); }
   Future<List<Map<String, dynamic>>> _load() async {
     final rows = await supabase.from('listings')
-      .select('id,title,price,status,created_at,listing_images(image_url)')
+      .select('id,title,description,price,status,condition,category_id,city_id,created_at,listing_images(image_url)')
       .eq('seller_id', supabase.auth.currentUser!.id)
       .order('created_at', ascending: false);
     return List<Map<String, dynamic>>.from(rows);
   }
+  Future<void> _editListing(Map<String,dynamic> item) async {
+    final saved = await showModalBottomSheet<bool>(context: context, isScrollControlled: true,
+      backgroundColor: Colors.transparent, builder: (_) => EditListingSheet(listing: item));
+    if (saved == true && mounted) setState(() => _items = _load());
+  }
+
   Future<void> _deleteListing(String id) async {
     final confirmed = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
       title: const Text('حذف الإعلان؟'),
@@ -514,10 +601,12 @@ class _MyListingsPanelState extends State<MyListingsPanel> {
             subtitle: Text('${item['price']} جنيه سوداني • ${status == 'active' ? 'نشط' : status == 'sold' ? 'تم البيع' : status}'),
             trailing: PopupMenuButton<String>(
               onSelected: (v) {
-                if (v == 'delete') { _deleteListing(item['id'].toString()); }
+                if (v == 'edit') { _editListing(item); }
+                else if (v == 'delete') { _deleteListing(item['id'].toString()); }
                 else { _changeStatus(item['id'].toString(), v); }
               },
               itemBuilder: (_) => const [
+                PopupMenuItem(value: 'edit', child: Text('تعديل الإعلان')),
                 PopupMenuItem(value: 'active', child: Text('إعادة تنشيط')),
                 PopupMenuItem(value: 'sold', child: Text('تم البيع')),
                 PopupMenuItem(value: 'archived', child: Text('أرشفة الإعلان')),
