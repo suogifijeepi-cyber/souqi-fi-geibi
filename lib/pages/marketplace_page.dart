@@ -586,6 +586,14 @@ class _MyListingsPanelState extends State<MyListingsPanel> {
           IconButton(tooltip: 'تعديل الملف الشخصي', onPressed: _editProfile, icon: const Icon(Icons.edit_outlined)),
           IconButton(tooltip: 'تسجيل الخروج', onPressed: () async => supabase.auth.signOut(), icon: const Icon(Icons.logout)),
         ]),
+        const SizedBox(height: 16),
+        Card(child: ListTile(
+          leading: const Icon(Icons.account_balance_wallet_outlined, color: Color(0xFF126B50)),
+          title: const Text('الدفع عبر بنكك'),
+          subtitle: const Text('عرض بيانات التحويل وإرسال إثبات الدفع'),
+          trailing: const Icon(Icons.chevron_left),
+          onTap: () => showModalBottomSheet<void>(context: context, isScrollControlled: true, builder: (_) => const BankakPaymentSheet()),
+        )),
         const SizedBox(height: 22),
         Text('إعلاناتي (${rows.length})', style: const TextStyle(fontSize: 19, fontWeight: FontWeight.bold)),
         const SizedBox(height: 10),
@@ -618,5 +626,99 @@ class _MyListingsPanelState extends State<MyListingsPanel> {
         }),
       ]));
     },
+  );
+}
+
+
+class BankakPaymentSheet extends StatefulWidget {
+  const BankakPaymentSheet({super.key});
+  @override
+  State<BankakPaymentSheet> createState() => _BankakPaymentSheetState();
+}
+
+class _BankakPaymentSheetState extends State<BankakPaymentSheet> {
+  final _amount = TextEditingController();
+  XFile? _proof;
+  String _type = 'subscription';
+  bool _busy = false;
+
+  @override
+  void dispose() { _amount.dispose(); super.dispose(); }
+
+  Future<void> _pickProof() async {
+    final file = await ImagePicker().pickImage(source: ImageSource.gallery, imageQuality: 82, maxWidth: 1600);
+    if (file != null && mounted) setState(() => _proof = file);
+  }
+
+  Future<void> _submit() async {
+    final user = supabase.auth.currentUser;
+    final amount = num.tryParse(_amount.text.trim());
+    if (user == null || amount == null || amount <= 0 || _proof == null) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('أدخل المبلغ واختر صورة إثبات التحويل.')));
+      return;
+    }
+    setState(() => _busy = true);
+    String? path;
+    try {
+      final extRaw = _proof!.name.contains('.') ? _proof!.name.split('.').last.toLowerCase() : 'jpg';
+      if (!{'jpg', 'jpeg', 'png', 'webp'}.contains(extRaw)) throw Exception('صيغة الصورة غير مدعومة.');
+      final ext = extRaw == 'jpeg' ? 'jpg' : extRaw;
+      path = user.id + '/' + DateTime.now().microsecondsSinceEpoch.toString() + '.' + ext;
+      await supabase.storage.from('payment-proofs').upload(path!, File(_proof!.path),
+        fileOptions: FileOptions(contentType: ext == 'png' ? 'image/png' : ext == 'webp' ? 'image/webp' : 'image/jpeg'));
+      await supabase.from('payment_submissions').insert({
+        'user_id': user.id,
+        'payment_type': _type,
+        'amount_sdg': amount,
+        'proof_url': path,
+      });
+      if (!mounted) return;
+      Navigator.pop(context);
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تم إرسال إثبات التحويل للمراجعة. سيتم تفعيل الخدمة بعد اعتماد الدفع.')));
+    } catch (e) {
+      if (path != null) { try { await supabase.storage.from('payment-proofs').remove([path]); } catch (_) {} }
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('تعذر إرسال الطلب: $e')));
+    } finally { if (mounted) setState(() => _busy = false); }
+  }
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: EdgeInsets.fromLTRB(20, 20, 20, MediaQuery.of(context).viewInsets.bottom + 24),
+    child: SafeArea(child: SingleChildScrollView(child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+        const Text('الدفع عبر بنكك', style: TextStyle(fontSize: 21, fontWeight: FontWeight.bold)),
+        const SizedBox(height: 12),
+        const Card(child: Padding(padding: EdgeInsets.all(14), child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('حوّل المبلغ إلى الحساب التالي عبر تطبيق بنكك:'),
+            SizedBox(height: 10),
+            Text('رقم الحساب: 4840233', style: TextStyle(fontWeight: FontWeight.bold)),
+            Text('اسم المستفيد: احمد بشير ادم عبد الفضيل', style: TextStyle(fontWeight: FontWeight.bold)),
+            Text('رقم الهاتف: 0113031053', style: TextStyle(fontWeight: FontWeight.bold)),
+            SizedBox(height: 8),
+            Text('بعد التحويل، أرفق صورة الإيصال. لا يتم تفعيل الخدمة إلا بعد مراجعة التحويل واعتماده.'),
+          ],
+        ))),
+        const SizedBox(height: 12),
+        DropdownButtonFormField<String>(
+          value: _type, decoration: const InputDecoration(labelText: 'نوع الدفع'),
+          items: const [
+            DropdownMenuItem(value: 'subscription', child: Text('اشتراك')),
+            DropdownMenuItem(value: 'featured', child: Text('تمييز إعلان')),
+          ],
+          onChanged: _busy ? null : (v) => setState(() => _type = v ?? 'subscription'),
+        ),
+        const SizedBox(height: 10),
+        TextField(controller: _amount, keyboardType: TextInputType.number,
+          decoration: const InputDecoration(labelText: 'المبلغ المحوّل بالجنيه السوداني')),
+        const SizedBox(height: 10),
+        OutlinedButton.icon(onPressed: _busy ? null : _pickProof,
+          icon: const Icon(Icons.receipt_long_outlined),
+          label: Text(_proof == null ? 'إرفاق صورة إيصال بنكك' : 'تم اختيار: ' + _proof!.name)),
+        const SizedBox(height: 14),
+        FilledButton(onPressed: _busy ? null : _submit,
+          child: _busy ? const CircularProgressIndicator() : const Text('إرسال إثبات الدفع')),
+      ],
+    ))),
   );
 }
