@@ -4,6 +4,7 @@ import 'package:image_picker/image_picker.dart';
 import 'dart:io';
 import '../main.dart';
 import 'chat_page.dart';
+import 'admin_page.dart';
 
 class MarketplacePage extends StatefulWidget {
   const MarketplacePage({super.key});
@@ -285,7 +286,19 @@ class _MarketplacePageState extends State<MarketplacePage> {
 
   Widget _account() {
     final user = supabase.auth.currentUser;
-    return MyListingsPanel(email: user?.email ?? '');
+    final isAdmin = user?.appMetadata['role'] == 'admin';
+    return Column(children: [
+      if (isAdmin)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+          child: SizedBox(width: double.infinity, child: FilledButton.icon(
+            onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const AdminPage())),
+            icon: const Icon(Icons.admin_panel_settings_outlined),
+            label: const Text('لوحة إدارة المدفوعات'),
+          )),
+        ),
+      Expanded(child: MyListingsPanel(email: user?.email ?? '')),
+    ]);
   }
 }
 
