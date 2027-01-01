@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:image_picker/image_picker.dart';
+import 'dart:io';
 import '../main.dart';
 
 class MarketplacePage extends StatefulWidget {
@@ -163,6 +165,7 @@ class _CreateListingSheetState extends State<CreateListingSheet> {
   final _formKey = GlobalKey<FormState>();
   final _title = TextEditingController(), _description = TextEditingController(), _price = TextEditingController();
   bool _busy = false;
+  XFile? _photo;
   String _condition = 'used';
   String? _categoryId, _cityId;
   List<Map<String, dynamic>> _categories = [], _cities = [];
@@ -185,17 +188,29 @@ class _CreateListingSheetState extends State<CreateListingSheet> {
     } catch (_) {}
   }
 
+  Future<void> _pickPhoto() async {
+    final picked = await ImagePicker().pickImage(source: ImageSource.gallery, imageQuality: 82, maxWidth: 1600);
+    if (picked != null && mounted) setState(() => _photo = picked);
+  }
+
   Future<void> _save() async {
     if (!_formKey.currentState!.validate()) return;
     final user = supabase.auth.currentUser;
     if (user == null) return;
     setState(() => _busy = true);
     try {
-      await supabase.from('listings').insert({
+      final inserted = await supabase.from('listings').insert({
         'seller_id': user.id, 'title': _title.text.trim(),
         'description': _description.text.trim(), 'price': num.parse(_price.text.trim()),
         'condition': _condition, 'category_id': _categoryId, 'city_id': _cityId,
-      });
+      }).select('id').single();
+      if (_photo != null) {
+        final ext = _photo!.name.contains('.') ? _photo!.name.split('.').last.toLowerCase() : 'jpg';
+        final path = user.id + '/' + inserted['id'].toString() + '/' + DateTime.now().microsecondsSinceEpoch.toString() + '.' + ext;
+        await supabase.storage.from('listing-images').upload(path, File(_photo!.path));
+        final imageUrl = supabase.storage.from('listing-images').getPublicUrl(path);
+        await supabase.from('listing_images').insert({'listing_id': inserted['id'], 'image_url': imageUrl});
+      }
       if (mounted) Navigator.pop(context, true);
     } on PostgrestException catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
@@ -211,7 +226,11 @@ class _CreateListingSheetState extends State<CreateListingSheet> {
     child: SafeArea(child: SingleChildScrollView(child: Form(key: _formKey, child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
         const Text('إضافة إعلان جديد', style: TextStyle(fontSize: 21, fontWeight: FontWeight.bold)),
-        const SizedBox(height: 16),
+        const SizedBox(height: 12),
+        OutlinedButton.icon(onPressed: _busy ? null : _pickPhoto,
+          icon: const Icon(Icons.add_photo_alternate_outlined),
+          label: Text(_photo == null ? 'اختيار صورة للإعلان' : 'تم اختيار الصورة: ' + _photo!.name)),
+        const SizedBox(height: 12),
         TextFormField(controller: _title, decoration: const InputDecoration(labelText: 'عنوان الإعلان'),
           validator: (v) => v == null || v.trim().length < 3 ? 'اكتب عنواناً واضحاً' : null),
         const SizedBox(height: 12),
