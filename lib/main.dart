@@ -1,64 +1,45 @@
 import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+import 'pages/auth_page.dart';
+import 'pages/marketplace_page.dart';
 
-void main() {
+const supabaseUrl = 'https://rhiuyafizgqiaznoxdme.supabase.co';
+const supabasePublishableKey = 'sb_publishable_eWRBV0huY128fEnUNKRvvw_ZLHt8zZC';
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await Supabase.initialize(url: supabaseUrl, publishableKey: supabasePublishableKey);
   runApp(const SouqiApp());
 }
 
+final supabase = Supabase.instance.client;
+
 class SouqiApp extends StatelessWidget {
   const SouqiApp({super.key});
-
   @override
-  Widget build(BuildContext context) {
-    return MaterialApp(
-      debugShowCheckedModeBanner: false,
-      title: 'سوقي في جيبي',
-      theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF176B52)),
-        useMaterial3: true,
+  Widget build(BuildContext context) => MaterialApp(
+    debugShowCheckedModeBanner: false,
+    title: 'سوقي في جيبي',
+    theme: ThemeData(
+      colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF126B50)),
+      scaffoldBackgroundColor: const Color(0xFFF7F8F7),
+      useMaterial3: true,
+      appBarTheme: const AppBarTheme(backgroundColor: Colors.white, foregroundColor: Color(0xFF17352B), centerTitle: true),
+      inputDecorationTheme: InputDecorationTheme(
+        filled: true, fillColor: Colors.white,
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
       ),
-      home: const Directionality(
-        textDirection: TextDirection.rtl,
-        child: HomePage(),
-      ),
-    );
-  }
+    ),
+    builder: (context, child) => Directionality(textDirection: TextDirection.rtl, child: child ?? const SizedBox.shrink()),
+    home: const SessionGate(),
+  );
 }
 
-class HomePage extends StatelessWidget {
-  const HomePage({super.key});
-
+class SessionGate extends StatelessWidget {
+  const SessionGate({super.key});
   @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('سوقي في جيبي'), centerTitle: true),
-      body: const Center(
-        child: Padding(
-          padding: EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(Icons.storefront, size: 80, color: Color(0xFF176B52)),
-              SizedBox(height: 20),
-              Text(
-                'أهلاً بك في سوقي في جيبي',
-                textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 25, fontWeight: FontWeight.bold),
-              ),
-              SizedBox(height: 12),
-              Text(
-                'منصتك للبيع والشراء بالقرب منك',
-                textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 17),
-              ),
-              SizedBox(height: 28),
-              Text(
-                'هذه النسخة الأولى من التطبيق. سنضيف الحسابات والإعلانات والبحث والمحادثات في المراحل القادمة.',
-                textAlign: TextAlign.center,
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => StreamBuilder<AuthState>(
+    stream: supabase.auth.onAuthStateChange,
+    builder: (context, snapshot) => supabase.auth.currentSession == null ? const AuthPage() : const MarketplacePage(),
+  );
 }
