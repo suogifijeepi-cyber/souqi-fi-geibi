@@ -693,7 +693,7 @@ class _BankakPaymentSheetState extends State<BankakPaymentSheet> {
             Text('حوّل المبلغ إلى الحساب التالي عبر تطبيق بنكك:'),
             SizedBox(height: 10),
             Text('رقم الحساب: 4840233', style: TextStyle(fontWeight: FontWeight.bold)),
-            Text('اسم المستفيد: احمد بشير ادم عبد الفضيل', style: TextStyle(fontWeight: FontWeight.bold)),
+            Text('اسم المستفيد: أحمد بشير آدم عبد الفضيل', style: TextStyle(fontWeight: FontWeight.bold)),
             Text('رقم الهاتف: 0113031053', style: TextStyle(fontWeight: FontWeight.bold)),
             SizedBox(height: 8),
             Text('بعد التحويل، أرفق صورة الإيصال. لا يتم تفعيل الخدمة إلا بعد مراجعة التحويل واعتماده.'),
