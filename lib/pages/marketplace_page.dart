@@ -17,7 +17,7 @@ class _MarketplacePageState extends State<MarketplacePage> {
 
   Future<List<Map<String, dynamic>>> _loadListings() async {
     final rows = await supabase.from('listings')
-      .select('id,title,description,price,condition,created_at,profiles(display_name),listing_images(image_url,sort_order)')
+      .select('id,title,description,price,condition,created_at,listing_images(image_url,sort_order)')
       .eq('status', 'active').order('created_at', ascending: false).limit(100);
     return List<Map<String, dynamic>>.from(rows);
   }
