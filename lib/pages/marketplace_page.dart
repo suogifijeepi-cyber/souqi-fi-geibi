@@ -11,9 +11,10 @@ class MarketplacePage extends StatefulWidget {
 class _MarketplacePageState extends State<MarketplacePage> {
   int _tab = 0;
   String _search = '';
+  final Set<String> _favoriteIds = {};
   late Future<List<Map<String, dynamic>>> _listings;
   @override
-  void initState() { super.initState(); _listings = _loadListings(); }
+  void initState() { super.initState(); _listings = _loadListings(); _loadFavorites(); }
 
   Future<List<Map<String, dynamic>>> _loadListings() async {
     final rows = await supabase.from('listings')
@@ -22,7 +23,50 @@ class _MarketplacePageState extends State<MarketplacePage> {
     return List<Map<String, dynamic>>.from(rows);
   }
 
-  Future<void> _refresh() async { setState(() => _listings = _loadListings()); await _listings; }
+  Future<void> _refresh() async { setState(() => _listings = _loadListings()); await _listings; await _loadFavorites(); }
+
+  Future<void> _loadFavorites() async {
+    try {
+      final rows = await supabase.from('favorites').select('listing_id').eq('user_id', supabase.auth.currentUser!.id);
+      if (mounted) setState(() {
+        _favoriteIds..clear()..addAll(rows.map((r) => r['listing_id'].toString()));
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _toggleFavorite(String listingId) async {
+    final user = supabase.auth.currentUser;
+    if (user == null) return;
+    final wasFavorite = _favoriteIds.contains(listingId);
+    setState(() {
+      if (wasFavorite) { _favoriteIds.remove(listingId); } else { _favoriteIds.add(listingId); }
+    });
+    try {
+      if (wasFavorite) {
+        await supabase.from('favorites').delete().eq('user_id', user.id).eq('listing_id', listingId);
+      } else {
+        await supabase.from('favorites').insert({'user_id': user.id, 'listing_id': listingId});
+      }
+    } catch (_) {
+      if (mounted) setState(() {
+        if (wasFavorite) { _favoriteIds.add(listingId); } else { _favoriteIds.remove(listingId); }
+      });
+    }
+  }
+
+  Widget _favorites() => FutureBuilder<List<Map<String, dynamic>>>(
+    future: supabase.from('favorites').select('listing_id,listings(id,title,price,condition,listing_images(image_url))')
+      .eq('user_id', supabase.auth.currentUser!.id).then((rows) => List<Map<String, dynamic>>.from(rows)),
+    builder: (context, snapshot) {
+      if (snapshot.connectionState == ConnectionState.waiting) return const Center(child: CircularProgressIndicator());
+      if (snapshot.hasError) return const Center(child: Text('تعذر تحميل المفضلة.'));
+      final items = (snapshot.data ?? []).map((r) => r['listings']).whereType<Map<String, dynamic>>().toList();
+      if (items.isEmpty) return const Center(child: Text('لم تضف أي إعلان إلى المفضلة بعد.'));
+      return GridView.builder(padding: const EdgeInsets.all(12), itemCount: items.length,
+        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 2, childAspectRatio: .76, crossAxisSpacing: 12, mainAxisSpacing: 12),
+        itemBuilder: (context, i) => _listingCard(items[i]));
+    },
+  );
 
   Future<void> _showCreateListing() async {
     final created = await showModalBottomSheet<bool>(
@@ -45,7 +89,7 @@ class _MarketplacePageState extends State<MarketplacePage> {
         NavigationDestination(icon: Icon(Icons.person_outline), selectedIcon: Icon(Icons.person), label: 'حسابي'),
       ]),
     body: _tab == 0 ? _home() : _tab == 1
-      ? const Center(child: Text('ستظهر إعلاناتك المفضلة هنا قريباً.')) : _account(),
+      ? _favorites() : _account(),
   );
 
   Widget _home() => RefreshIndicator(onRefresh: _refresh, child: ListView(
@@ -76,9 +120,18 @@ class _MarketplacePageState extends State<MarketplacePage> {
     final images = item['listing_images'] as List? ?? [];
     final url = images.isNotEmpty ? images.first['image_url']?.toString() : null;
     return Card(clipBehavior: Clip.antiAlias, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      Expanded(child: url == null || url.isEmpty
-        ? const ColoredBox(color: Color(0xFFE8EFEB), child: Center(child: Icon(Icons.image_outlined, size: 48)))
-        : Image.network(url, fit: BoxFit.cover, errorBuilder: (_, __, ___) => const Icon(Icons.broken_image_outlined))),
+      Expanded(child: Stack(fit: StackFit.expand, children: [
+        url == null || url.isEmpty
+          ? const ColoredBox(color: Color(0xFFE8EFEB), child: Center(child: Icon(Icons.image_outlined, size: 48)))
+          : Image.network(url, fit: BoxFit.cover, errorBuilder: (_, __, ___) => const Icon(Icons.broken_image_outlined)),
+        Positioned(top: 5, left: 5, child: CircleAvatar(
+          backgroundColor: Colors.white, radius: 18,
+          child: IconButton(padding: EdgeInsets.zero, iconSize: 19,
+            onPressed: () => _toggleFavorite(item['id'].toString()),
+            icon: Icon(_favoriteIds.contains(item['id'].toString()) ? Icons.favorite : Icons.favorite_border,
+              color: const Color(0xFF126B50))),
+        )),
+      ])),
       Padding(padding: const EdgeInsets.all(10), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text(item['title']?.toString() ?? '', maxLines: 2, overflow: TextOverflow.ellipsis,
           style: const TextStyle(fontWeight: FontWeight.w600)),
