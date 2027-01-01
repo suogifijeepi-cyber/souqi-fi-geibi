@@ -16,8 +16,9 @@ class _MarketplacePageState extends State<MarketplacePage> {
   String _search = '';
   final Set<String> _favoriteIds = {};
   late Future<List<Map<String, dynamic>>> _listings;
+  late Future<List<Map<String, dynamic>>> _favoriteListings;
   @override
-  void initState() { super.initState(); _listings = _loadListings(); _loadFavorites(); }
+  void initState() { super.initState(); _listings = _loadListings(); _favoriteListings = _loadFavoriteListings(); _loadFavorites(); }
 
   Future<List<Map<String, dynamic>>> _loadListings() async {
     final rows = await supabase.from('listings')
@@ -26,7 +27,12 @@ class _MarketplacePageState extends State<MarketplacePage> {
     return List<Map<String, dynamic>>.from(rows);
   }
 
-  Future<void> _refresh() async { setState(() => _listings = _loadListings()); await _listings; await _loadFavorites(); }
+  Future<void> _refresh() async { setState(() { _listings = _loadListings(); _favoriteListings = _loadFavoriteListings(); }); await _listings; await _loadFavorites(); }
+
+  Future<List<Map<String, dynamic>>> _loadFavoriteListings() async {
+    final rows = await supabase.from('favorites').select('listing_id,listings(id,seller_id,title,description,price,condition,created_at,listing_images(image_url,sort_order))').eq('user_id', supabase.auth.currentUser!.id);
+    return rows.map((r) => r['listings']).whereType<Map<String, dynamic>>().toList();
+  }
 
   Future<void> _loadFavorites() async {
     try {
@@ -50,20 +56,21 @@ class _MarketplacePageState extends State<MarketplacePage> {
       } else {
         await supabase.from('favorites').insert({'user_id': user.id, 'listing_id': listingId});
       }
+      if (mounted) setState(() => _favoriteListings = _loadFavoriteListings());
     } catch (_) {
       if (mounted) setState(() {
         if (wasFavorite) { _favoriteIds.add(listingId); } else { _favoriteIds.remove(listingId); }
       });
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تعذر تحديث المفضلة.')));
     }
   }
 
   Widget _favorites() => FutureBuilder<List<Map<String, dynamic>>>(
-    future: supabase.from('favorites').select('listing_id,listings(id,seller_id,title,description,price,condition,created_at,listing_images(image_url,sort_order))')
-      .eq('user_id', supabase.auth.currentUser!.id).then((rows) => List<Map<String, dynamic>>.from(rows)),
+    future: _favoriteListings,
     builder: (context, snapshot) {
       if (snapshot.connectionState == ConnectionState.waiting) return const Center(child: CircularProgressIndicator());
       if (snapshot.hasError) return const Center(child: Text('تعذر تحميل المفضلة.'));
-      final items = (snapshot.data ?? []).map((r) => r['listings']).whereType<Map<String, dynamic>>().toList();
+      final items = snapshot.data ?? [];
       if (items.isEmpty) return const Center(child: Text('لم تضف أي إعلان إلى المفضلة بعد.'));
       return GridView.builder(padding: const EdgeInsets.all(12), itemCount: items.length,
         gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 2, childAspectRatio: .76, crossAxisSpacing: 12, mainAxisSpacing: 12),
@@ -273,24 +280,35 @@ class _CreateListingSheetState extends State<CreateListingSheet> {
     final user = supabase.auth.currentUser;
     if (user == null) return;
     setState(() => _busy = true);
+    String? insertedListingId;
+    String? uploadedPath;
     try {
       final inserted = await supabase.from('listings').insert({
         'seller_id': user.id, 'title': _title.text.trim(),
         'description': _description.text.trim(), 'price': num.parse(_price.text.trim()),
         'condition': _condition, 'category_id': _categoryId, 'city_id': _cityId,
       }).select('id').single();
+      insertedListingId = inserted['id'].toString();
       if (_photo != null) {
-        final ext = _photo!.name.contains('.') ? _photo!.name.split('.').last.toLowerCase() : 'jpg';
-        final path = user.id + '/' + inserted['id'].toString() + '/' + DateTime.now().microsecondsSinceEpoch.toString() + '.' + ext;
-        await supabase.storage.from('listing-images').upload(path, File(_photo!.path));
+        final rawExt = _photo!.name.contains('.') ? _photo!.name.split('.').last.toLowerCase() : 'jpg';
+        const allowed = {'jpg', 'jpeg', 'png', 'webp'};
+        if (!allowed.contains(rawExt)) throw Exception('صيغة الصورة غير مدعومة. استخدم JPG أو PNG أو WEBP.');
+        final ext = rawExt == 'jpeg' ? 'jpg' : rawExt;
+        final path = user.id + '/' + insertedListingId + '/' + DateTime.now().microsecondsSinceEpoch.toString() + '.' + ext;
+        uploadedPath = path;
+        await supabase.storage.from('listing-images').upload(path, File(_photo!.path), fileOptions: FileOptions(contentType: ext == 'png' ? 'image/png' : ext == 'webp' ? 'image/webp' : 'image/jpeg'));
         final imageUrl = supabase.storage.from('listing-images').getPublicUrl(path);
         await supabase.from('listing_images').insert({'listing_id': inserted['id'], 'image_url': imageUrl});
       }
       if (mounted) Navigator.pop(context, true);
     } on PostgrestException catch (e) {
+      if (uploadedPath != null) { try { await supabase.storage.from('listing-images').remove([uploadedPath]); } catch (_) {} }
+      if (insertedListingId != null) { try { await supabase.from('listings').delete().eq('id', insertedListingId!); } catch (_) {} }
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
-    } catch (_) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تعذر نشر الإعلان. حاول مرة أخرى.')));
+    } catch (e) {
+      if (uploadedPath != null) { try { await supabase.storage.from('listing-images').remove([uploadedPath]); } catch (_) {} }
+      if (insertedListingId != null) { try { await supabase.from('listings').delete().eq('id', insertedListingId!); } catch (_) {} }
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e is Exception ? e.toString().replaceFirst('Exception: ', '') : 'تعذر نشر الإعلان. حاول مرة أخرى.')));
     } finally { if (mounted) setState(() => _busy = false); }
   }
 
@@ -307,9 +325,9 @@ class _CreateListingSheetState extends State<CreateListingSheet> {
           label: Text(_photo == null ? 'اختيار صورة للإعلان' : 'تم اختيار الصورة: ' + _photo!.name)),
         const SizedBox(height: 12),
         TextFormField(controller: _title, decoration: const InputDecoration(labelText: 'عنوان الإعلان'),
-          validator: (v) => v == null || v.trim().length < 3 ? 'اكتب عنواناً واضحاً' : null),
+          validator: (v) => v == null || v.trim().length < 3 || v.trim().length > 100 ? 'العنوان يجب أن يكون بين 3 و100 حرف' : null),
         const SizedBox(height: 12),
-        TextFormField(controller: _description, maxLines: 3, decoration: const InputDecoration(labelText: 'وصف الإعلان')),
+        TextFormField(controller: _description, maxLines: 3, maxLength: 1000, decoration: const InputDecoration(labelText: 'وصف الإعلان'), validator: (v) => (v?.trim().length ?? 0) > 1000 ? 'الوصف طويل جداً' : null),
         const SizedBox(height: 12),
         TextFormField(controller: _price, keyboardType: TextInputType.number,
           decoration: const InputDecoration(labelText: 'السعر بالجنيه السوداني'),
@@ -355,8 +373,11 @@ class _MyListingsPanelState extends State<MyListingsPanel> {
   }
   Future<void> _changeStatus(String id, String status) async {
     try {
-      await supabase.from('listings').update({'status': status}).eq('id', id);
-      if (mounted) setState(() => _items = _load());
+      final changed = await supabase.from('listings').update({'status': status}).eq('id', id).select('id');
+      if (mounted) {
+        setState(() => _items = _load());
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(changed.isEmpty ? 'لم يتم تحديث الإعلان. تحقق من الصلاحيات.' : 'تم تحديث حالة الإعلان.')));
+      }
     } on PostgrestException catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
     }
@@ -368,7 +389,7 @@ class _MyListingsPanelState extends State<MyListingsPanel> {
       if (snapshot.connectionState == ConnectionState.waiting) return const Center(child: CircularProgressIndicator());
       if (snapshot.hasError) return const Center(child: Text('تعذر تحميل إعلاناتك.'));
       final rows = snapshot.data ?? [];
-      return ListView(padding: const EdgeInsets.all(16), children: [
+      return RefreshIndicator(onRefresh: () async { setState(() => _items = _load()); await _items; }, child: ListView(padding: const EdgeInsets.all(16), children: [
         Row(children: [
           const CircleAvatar(radius: 27, child: Icon(Icons.person)),
           const SizedBox(width: 12),
@@ -401,7 +422,7 @@ class _MyListingsPanelState extends State<MyListingsPanel> {
             ),
           ));
         }),
-      ]);
+      ]));
     },
   );
 }
