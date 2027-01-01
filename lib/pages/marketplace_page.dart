@@ -14,15 +14,36 @@ class MarketplacePage extends StatefulWidget {
 class _MarketplacePageState extends State<MarketplacePage> {
   int _tab = 0;
   String _search = '';
+  String? _filterCityId;
+  String? _filterCategoryId;
+  String _conditionFilter = 'all';
+  final TextEditingController _minPrice = TextEditingController();
+  final TextEditingController _maxPrice = TextEditingController();
+  List<Map<String, dynamic>> _cities = [], _categories = [];
   final Set<String> _favoriteIds = {};
   late Future<List<Map<String, dynamic>>> _listings;
   late Future<List<Map<String, dynamic>>> _favoriteListings;
   @override
-  void initState() { super.initState(); _listings = _loadListings(); _favoriteListings = _loadFavoriteListings(); _loadFavorites(); }
+  void initState() { super.initState(); _listings = _loadListings(); _favoriteListings = _loadFavoriteListings(); _loadFavorites(); _loadFilterOptions(); }
+  @override
+  void dispose() { _minPrice.dispose(); _maxPrice.dispose(); super.dispose(); }
+
+  Future<void> _loadFilterOptions() async {
+    try {
+      final result = await Future.wait([
+        supabase.from('cities').select('id,name_ar').order('name_ar'),
+        supabase.from('categories').select('id,name_ar').order('name_ar'),
+      ]);
+      if (mounted) setState(() {
+        _cities = List<Map<String,dynamic>>.from(result[0]);
+        _categories = List<Map<String,dynamic>>.from(result[1]);
+      });
+    } catch (_) {}
+  }
 
   Future<List<Map<String, dynamic>>> _loadListings() async {
     final rows = await supabase.from('listings')
-      .select('id,seller_id,title,description,price,condition,created_at,listing_images(image_url,sort_order)')
+      .select('id,seller_id,title,description,price,condition,city_id,category_id,created_at,listing_images(image_url,sort_order)')
       .eq('status', 'active').order('created_at', ascending: false).limit(100);
     return List<Map<String, dynamic>>.from(rows);
   }
@@ -186,6 +207,27 @@ class _MarketplacePageState extends State<MarketplacePage> {
     padding: const EdgeInsets.fromLTRB(16, 12, 16, 100), children: [
       TextField(onChanged: (v) => setState(() => _search = v.trim().toLowerCase()),
         decoration: const InputDecoration(hintText: 'ابحث عن سيارة، هاتف، عقار...', prefixIcon: Icon(Icons.search))),
+      const SizedBox(height: 10),
+      ExpansionTile(title: const Text('تصفية النتائج'), leading: const Icon(Icons.tune),
+        children: [
+          DropdownButtonFormField<String>(value: _filterCityId, decoration: const InputDecoration(labelText: 'المدينة', contentPadding: EdgeInsets.symmetric(horizontal: 12)),
+            items: [const DropdownMenuItem<String>(value: null, child: Text('كل المدن')), ..._cities.map((x) => DropdownMenuItem<String>(value: x['id'].toString(), child: Text(x['name_ar'].toString())))],
+            onChanged: (v) => setState(() => _filterCityId = v)),
+          DropdownButtonFormField<String>(value: _filterCategoryId, decoration: const InputDecoration(labelText: 'القسم', contentPadding: EdgeInsets.symmetric(horizontal: 12)),
+            items: [const DropdownMenuItem<String>(value: null, child: Text('كل الأقسام')), ..._categories.map((x) => DropdownMenuItem<String>(value: x['id'].toString(), child: Text(x['name_ar'].toString())))],
+            onChanged: (v) => setState(() => _filterCategoryId = v)),
+          DropdownButtonFormField<String>(value: _conditionFilter, decoration: const InputDecoration(labelText: 'الحالة'),
+            items: const [DropdownMenuItem(value: 'all', child: Text('الكل')), DropdownMenuItem(value: 'new', child: Text('جديد')), DropdownMenuItem(value: 'used', child: Text('مستعمل'))],
+            onChanged: (v) => setState(() => _conditionFilter = v ?? 'all')),
+          Row(children: [
+            Expanded(child: TextField(controller: _minPrice, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'أقل سعر'), onChanged: (_) => setState(() {}))),
+            const SizedBox(width: 10),
+            Expanded(child: TextField(controller: _maxPrice, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'أعلى سعر'), onChanged: (_) => setState(() {}))),
+          ]),
+          Align(alignment: Alignment.centerLeft, child: TextButton.icon(
+            onPressed: () => setState(() { _filterCityId = null; _filterCategoryId = null; _conditionFilter = 'all'; _minPrice.clear(); _maxPrice.clear(); }),
+            icon: const Icon(Icons.clear), label: const Text('مسح الفلاتر'))),
+        ]),
       const SizedBox(height: 18),
       const Text('أحدث الإعلانات', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
       const SizedBox(height: 12),
@@ -194,8 +236,17 @@ class _MarketplacePageState extends State<MarketplacePage> {
           padding: EdgeInsets.all(30), child: CircularProgressIndicator()));
         if (snapshot.hasError) return const Padding(padding: EdgeInsets.all(24),
           child: Text('تعذر تحميل الإعلانات. اسحب للتحديث.', textAlign: TextAlign.center));
-        final items = (snapshot.data ?? []).where((x) =>
-          ('${x['title'] ?? ''} ${x['description'] ?? ''}').toLowerCase().contains(_search)).toList();
+        final min = num.tryParse(_minPrice.text.trim());
+        final max = num.tryParse(_maxPrice.text.trim());
+        final items = (snapshot.data ?? []).where((x) {
+          final text = ('${x['title'] ?? ''} ${x['description'] ?? ''}').toLowerCase();
+          final price = num.tryParse(x['price'].toString()) ?? 0;
+          return text.contains(_search) &&
+            (_filterCityId == null || x['city_id']?.toString() == _filterCityId) &&
+            (_filterCategoryId == null || x['category_id']?.toString() == _filterCategoryId) &&
+            (_conditionFilter == 'all' || x['condition'] == _conditionFilter) &&
+            (min == null || price >= min) && (max == null || price <= max);
+        }).toList();
         if (items.isEmpty) return const Padding(padding: EdgeInsets.all(28),
           child: Text('لا توجد إعلانات حالياً. كن أول من يضيف إعلاناً!', textAlign: TextAlign.center));
         return GridView.builder(shrinkWrap: true, physics: const NeverScrollableScrollPhysics(),
