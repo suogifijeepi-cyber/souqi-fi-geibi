@@ -3,6 +3,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:image_picker/image_picker.dart';
 import 'dart:io';
 import '../main.dart';
+import 'chat_page.dart';
 
 class MarketplacePage extends StatefulWidget {
   const MarketplacePage({super.key});
@@ -20,7 +21,7 @@ class _MarketplacePageState extends State<MarketplacePage> {
 
   Future<List<Map<String, dynamic>>> _loadListings() async {
     final rows = await supabase.from('listings')
-      .select('id,title,description,price,condition,created_at,listing_images(image_url,sort_order)')
+      .select('id,seller_id,title,description,price,condition,created_at,listing_images(image_url,sort_order)')
       .eq('status', 'active').order('created_at', ascending: false).limit(100);
     return List<Map<String, dynamic>>.from(rows);
   }
@@ -70,6 +71,54 @@ class _MarketplacePageState extends State<MarketplacePage> {
     },
   );
 
+  Future<void> _openListing(Map<String, dynamic> item) async {
+    final sellerId = item['seller_id']?.toString();
+    final own = sellerId == supabase.auth.currentUser?.id;
+    await showModalBottomSheet<void>(
+      context: context, isScrollControlled: true, backgroundColor: Colors.transparent,
+      builder: (sheetContext) => Container(
+        padding: EdgeInsets.fromLTRB(20, 22, 20, MediaQuery.of(sheetContext).viewInsets.bottom + 24),
+        decoration: const BoxDecoration(color: Colors.white, borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+        child: SafeArea(child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Text(item['title']?.toString() ?? 'تفاصيل الإعلان', style: const TextStyle(fontSize: 21, fontWeight: FontWeight.bold)),
+          const SizedBox(height: 8),
+          Text('${item['price']} جنيه سوداني', style: const TextStyle(fontSize: 18, color: Color(0xFF126B50), fontWeight: FontWeight.bold)),
+          const SizedBox(height: 12),
+          Text(item['description']?.toString().isNotEmpty == true ? item['description'].toString() : 'لا يوجد وصف لهذا الإعلان.'),
+          const SizedBox(height: 18),
+          if (!own) FilledButton.icon(
+            onPressed: sellerId == null ? null : () async {
+              Navigator.pop(sheetContext);
+              await _contactSeller(item, sellerId);
+            },
+            icon: const Icon(Icons.chat_bubble_outline), label: const Text('مراسلة البائع'),
+          ) else const Text('هذا إعلانك'),
+        ])),
+      ),
+    );
+  }
+
+  Future<void> _contactSeller(Map<String, dynamic> item, String sellerId) async {
+    final user = supabase.auth.currentUser;
+    if (user == null || sellerId == user.id) return;
+    try {
+      var conversation = await supabase.from('conversations')
+        .select('id').eq('listing_id', item['id']).eq('buyer_id', user.id).eq('seller_id', sellerId).maybeSingle();
+      if (conversation == null) {
+        conversation = await supabase.from('conversations').insert({
+          'listing_id': item['id'], 'buyer_id': user.id, 'seller_id': sellerId,
+        }).select('id').single();
+      }
+      if (!mounted) return;
+      await Navigator.push(context, MaterialPageRoute(builder: (_) =>
+        ChatDetailPage(conversationId: conversation!['id'].toString(), title: item['title']?.toString() ?? 'محادثة')));
+    } on PostgrestException catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تعذر فتح المحادثة. حاول مرة أخرى.')));
+    }
+  }
+
   Future<void> _showCreateListing() async {
     final created = await showModalBottomSheet<bool>(
       context: context, isScrollControlled: true, backgroundColor: Colors.transparent,
@@ -88,10 +137,11 @@ class _MarketplacePageState extends State<MarketplacePage> {
       destinations: const [
         NavigationDestination(icon: Icon(Icons.storefront_outlined), selectedIcon: Icon(Icons.storefront), label: 'الرئيسية'),
         NavigationDestination(icon: Icon(Icons.favorite_border), selectedIcon: Icon(Icons.favorite), label: 'المفضلة'),
+        NavigationDestination(icon: Icon(Icons.chat_bubble_outline), selectedIcon: Icon(Icons.chat_bubble), label: 'المحادثات'),
         NavigationDestination(icon: Icon(Icons.person_outline), selectedIcon: Icon(Icons.person), label: 'حسابي'),
       ]),
     body: _tab == 0 ? _home() : _tab == 1
-      ? _favorites() : _account(),
+      ? _favorites() : _tab == 2 ? const ConversationsPage() : _account(),
   );
 
   Widget _home() => RefreshIndicator(onRefresh: _refresh, child: ListView(
@@ -121,7 +171,7 @@ class _MarketplacePageState extends State<MarketplacePage> {
   Widget _listingCard(Map<String, dynamic> item) {
     final images = item['listing_images'] as List? ?? [];
     final url = images.isNotEmpty ? images.first['image_url']?.toString() : null;
-    return Card(clipBehavior: Clip.antiAlias, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+    return InkWell(onTap: () => _openListing(item), child: Card(clipBehavior: Clip.antiAlias, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Expanded(child: Stack(fit: StackFit.expand, children: [
         url == null || url.isEmpty
           ? const ColoredBox(color: Color(0xFFE8EFEB), child: Center(child: Icon(Icons.image_outlined, size: 48)))
@@ -141,7 +191,7 @@ class _MarketplacePageState extends State<MarketplacePage> {
         Text('${item['price']} جنيه سوداني', style: const TextStyle(color: Color(0xFF126B50), fontWeight: FontWeight.bold)),
         Text(item['condition'] == 'new' ? 'جديد' : 'مستعمل', style: const TextStyle(color: Colors.black54, fontSize: 12)),
       ])),
-    ]));
+    ])));
   }
 
   Widget _account() {
