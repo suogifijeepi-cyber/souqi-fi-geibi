@@ -32,9 +32,15 @@ class _AdminPageState extends State<AdminPage> {
       if (approve && relatedId != null) {
         final table = item['payment_type'] == 'subscription' ? 'subscriptions' : 'featured_ads';
         final now = DateTime.now().toUtc();
-        final end = item['payment_type'] == 'subscription'
-          ? now.add(const Duration(days: 30))
-          : now.add(const Duration(days: 7));
+        var duration = const Duration(days: 7);
+        if (item['payment_type'] == 'subscription') {
+          final request = await supabase.from('subscriptions').select('plan').eq('id', relatedId).maybeSingle();
+          final plan = request?['plan']?.toString();
+          duration = plan == 'weekly' ? const Duration(days: 7)
+            : plan == 'yearly' ? const Duration(days: 365)
+            : const Duration(days: 30);
+        }
+        final end = now.add(duration);
         await supabase.from(table).update({
           'status': 'active', 'starts_at': now.toIso8601String(),
           'ends_at': end.toIso8601String(),
