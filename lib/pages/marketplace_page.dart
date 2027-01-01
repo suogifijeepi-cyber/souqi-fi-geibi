@@ -58,7 +58,7 @@ class _MarketplacePageState extends State<MarketplacePage> {
   }
 
   Widget _favorites() => FutureBuilder<List<Map<String, dynamic>>>(
-    future: supabase.from('favorites').select('listing_id,listings(id,title,price,condition,listing_images(image_url))')
+    future: supabase.from('favorites').select('listing_id,listings(id,seller_id,title,description,price,condition,created_at,listing_images(image_url,sort_order))')
       .eq('user_id', supabase.auth.currentUser!.id).then((rows) => List<Map<String, dynamic>>.from(rows)),
     builder: (context, snapshot) {
       if (snapshot.connectionState == ConnectionState.waiting) return const Center(child: CircularProgressIndicator());
@@ -188,7 +188,7 @@ class _MarketplacePageState extends State<MarketplacePage> {
         if (snapshot.hasError) return const Padding(padding: EdgeInsets.all(24),
           child: Text('تعذر تحميل الإعلانات. اسحب للتحديث.', textAlign: TextAlign.center));
         final items = (snapshot.data ?? []).where((x) =>
-          (x['title'] ?? '').toString().toLowerCase().contains(_search)).toList();
+          ('${x['title'] ?? ''} ${x['description'] ?? ''}').toLowerCase().contains(_search)).toList();
         if (items.isEmpty) return const Padding(padding: EdgeInsets.all(28),
           child: Text('لا توجد إعلانات حالياً. كن أول من يضيف إعلاناً!', textAlign: TextAlign.center));
         return GridView.builder(shrinkWrap: true, physics: const NeverScrollableScrollPhysics(),
