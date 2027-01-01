@@ -653,7 +653,24 @@ class _BankakPaymentSheetState extends State<BankakPaymentSheet> {
   final _amount = TextEditingController();
   XFile? _proof;
   String _type = 'subscription';
+  String _plan = 'monthly';
+  String? _listingId;
+  List<Map<String, dynamic>> _myListings = [];
   bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadMyListings();
+  }
+
+  Future<void> _loadMyListings() async {
+    try {
+      final rows = await supabase.from('listings').select('id,title')
+        .eq('seller_id', supabase.auth.currentUser!.id).order('created_at', ascending: false);
+      if (mounted) setState(() => _myListings = List<Map<String, dynamic>>.from(rows));
+    } catch (_) {}
+  }
 
   @override
   void dispose() { _amount.dispose(); super.dispose(); }
@@ -672,6 +689,8 @@ class _BankakPaymentSheetState extends State<BankakPaymentSheet> {
     }
     setState(() => _busy = true);
     String? path;
+    String? relatedId;
+    String? relatedTable;
     try {
       final extRaw = _proof!.name.contains('.') ? _proof!.name.split('.').last.toLowerCase() : 'jpg';
       if (!{'jpg', 'jpeg', 'png', 'webp'}.contains(extRaw)) throw Exception('صيغة الصورة غير مدعومة.');
@@ -679,9 +698,24 @@ class _BankakPaymentSheetState extends State<BankakPaymentSheet> {
       path = user.id + '/' + DateTime.now().microsecondsSinceEpoch.toString() + '.' + ext;
       await supabase.storage.from('payment-proofs').upload(path!, File(_proof!.path),
         fileOptions: FileOptions(contentType: ext == 'png' ? 'image/png' : ext == 'webp' ? 'image/webp' : 'image/jpeg'));
+      if (_type == 'subscription') {
+        final row = await supabase.from('subscriptions').insert({
+          'user_id': user.id, 'plan': _plan, 'price_sdg': amount, 'status': 'pending',
+        }).select('id').single();
+        relatedId = row['id'].toString();
+        relatedTable = 'subscriptions';
+      } else {
+        if (_listingId == null) throw Exception('اختر إعلاناً لتمييزه أولاً.');
+        final row = await supabase.from('featured_ads').insert({
+          'user_id': user.id, 'listing_id': _listingId, 'price_sdg': amount, 'status': 'pending',
+        }).select('id').single();
+        relatedId = row['id'].toString();
+        relatedTable = 'featured_ads';
+      }
       await supabase.from('payment_submissions').insert({
         'user_id': user.id,
         'payment_type': _type,
+        'related_id': relatedId,
         'amount_sdg': amount,
         'proof_url': path,
       });
@@ -689,6 +723,9 @@ class _BankakPaymentSheetState extends State<BankakPaymentSheet> {
       Navigator.pop(context);
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تم إرسال إثبات التحويل للمراجعة. سيتم تفعيل الخدمة بعد اعتماد الدفع.')));
     } catch (e) {
+      if (relatedId != null && relatedTable != null) {
+        try { await supabase.from(relatedTable).delete().eq('id', relatedId); } catch (_) {}
+      }
       if (path != null) { try { await supabase.storage.from('payment-proofs').remove([path]); } catch (_) {} }
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('تعذر إرسال الطلب: $e')));
     } finally { if (mounted) setState(() => _busy = false); }
@@ -721,6 +758,25 @@ class _BankakPaymentSheetState extends State<BankakPaymentSheet> {
           ],
           onChanged: _busy ? null : (v) => setState(() => _type = v ?? 'subscription'),
         ),
+        const SizedBox(height: 10),
+        if (_type == 'subscription')
+          DropdownButtonFormField<String>(
+            value: _plan, decoration: const InputDecoration(labelText: 'مدة الاشتراك'),
+            items: const [
+              DropdownMenuItem(value: 'weekly', child: Text('أسبوعي')),
+              DropdownMenuItem(value: 'monthly', child: Text('شهري')),
+              DropdownMenuItem(value: 'yearly', child: Text('سنوي')),
+            ],
+            onChanged: _busy ? null : (v) => setState(() => _plan = v ?? 'monthly'),
+          )
+        else
+          DropdownButtonFormField<String>(
+            value: _listingId, decoration: const InputDecoration(labelText: 'الإعلان المراد تمييزه'),
+            items: _myListings.map((x) => DropdownMenuItem<String>(
+              value: x['id'].toString(), child: Text(x['title'].toString(), overflow: TextOverflow.ellipsis),
+            )).toList(),
+            onChanged: _busy ? null : (v) => setState(() => _listingId = v),
+          ),
         const SizedBox(height: 10),
         TextField(controller: _amount, keyboardType: TextInputType.number,
           decoration: const InputDecoration(labelText: 'المبلغ المحوّل بالجنيه السوداني')),
