@@ -93,6 +93,13 @@ class _MarketplacePageState extends State<MarketplacePage> {
             },
             icon: const Icon(Icons.chat_bubble_outline), label: const Text('مراسلة البائع'),
           ) else const Text('هذا إعلانك'),
+          if (!own) TextButton.icon(
+            onPressed: () {
+              Navigator.pop(sheetContext);
+              _reportListing(item);
+            },
+            icon: const Icon(Icons.flag_outlined), label: const Text('الإبلاغ عن الإعلان'),
+          ),
         ])),
       ),
     );
@@ -116,6 +123,30 @@ class _MarketplacePageState extends State<MarketplacePage> {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
     } catch (_) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تعذر فتح المحادثة. حاول مرة أخرى.')));
+    }
+  }
+
+  Future<void> _reportListing(Map<String, dynamic> item) async {
+    const reasons = ['إعلان مضلل أو معلومات غير صحيحة', 'سلعة ممنوعة أو مخالفة', 'سعر أو محتوى احتيالي', 'إعلان مكرر', 'سبب آخر'];
+    final reason = await showModalBottomSheet<String>(
+      context: context,
+      builder: (ctx) => SafeArea(child: Column(mainAxisSize: MainAxisSize.min, children: [
+        const Padding(padding: EdgeInsets.all(16), child: Text('ما سبب الإبلاغ؟', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold))),
+        ...reasons.map((value) => ListTile(title: Text(value), onTap: () => Navigator.pop(ctx, value))),
+      ])),
+    );
+    if (reason == null) return;
+    try {
+      await supabase.from('reports').insert({
+        'reporter_id': supabase.auth.currentUser!.id,
+        'listing_id': item['id'],
+        'reason': reason,
+      });
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تم إرسال البلاغ للمراجعة. شكراً لمساعدتنا.')));
+    } on PostgrestException catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تعذر إرسال البلاغ. حاول لاحقاً.')));
     }
   }
 
