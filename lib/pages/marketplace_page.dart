@@ -548,26 +548,45 @@ class _MyListingsPanelState extends State<MyListingsPanel> {
   Future<void> _editProfile() async {
     final user = supabase.auth.currentUser;
     if (user == null) return;
-    final nameController = TextEditingController();
     try {
-      final profile = await supabase.from('profiles').select('display_name').eq('id', user.id).maybeSingle();
-      nameController.text = profile?['display_name']?.toString() ?? '';
+      final profile = await supabase.from('profiles')
+          .select('display_name').eq('id', user.id).maybeSingle();
       if (!mounted) return;
-      final name = await showDialog<String>(context: context, builder: (ctx) => AlertDialog(
-        title: const Text('تعديل الاسم'),
-        content: TextField(controller: nameController, autofocus: true, maxLength: 60,
-          decoration: const InputDecoration(labelText: 'الاسم الظاهر')),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, nameController.text.trim()), child: const Text('حفظ')),
-        ],
-      ));
-      if (name == null || name.isEmpty || name.length > 60) return;
-      await supabase.from('profiles').upsert({'id': user.id, 'display_name': name});
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تم تحديث الاسم.')));
+      final name = await showDialog<String>(
+        context: context,
+        builder: (_) => EditProfileNameDialog(
+          initialName: profile?['display_name']?.toString() ?? '',
+        ),
+      );
+      if (!mounted || name == null) return;
+      if (name.isEmpty || name.length > 60) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('الاسم يجب أن يكون بين حرف و60 حرفاً.')),
+        );
+        return;
+      }
+      await supabase.from('profiles').upsert({
+        'id': user.id,
+        'display_name': name,
+      });
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('تم تحديث الاسم.')),
+        );
+      }
+    } on PostgrestException catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('تعذر تحديث الاسم: ${e.message}')),
+        );
+      }
     } catch (_) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تعذر تحديث الملف الشخصي.')));
-    } finally { nameController.dispose(); }
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('تعذر تحديث الملف الشخصي. حاول مرة أخرى.')),
+        );
+      }
+    }
   }
 
   Future<void> _changeStatus(String id, String status) async {
@@ -642,6 +661,52 @@ class _MyListingsPanelState extends State<MyListingsPanel> {
   );
 }
 
+
+class EditProfileNameDialog extends StatefulWidget {
+  final String initialName;
+  const EditProfileNameDialog({super.key, required this.initialName});
+
+  @override
+  State<EditProfileNameDialog> createState() => _EditProfileNameDialogState();
+}
+
+class _EditProfileNameDialogState extends State<EditProfileNameDialog> {
+  late final TextEditingController _nameController;
+
+  @override
+  void initState() {
+    super.initState();
+    _nameController = TextEditingController(text: widget.initialName);
+  }
+
+  @override
+  void dispose() {
+    _nameController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('تعديل الاسم'),
+    content: TextField(
+      controller: _nameController,
+      maxLength: 60,
+      textInputAction: TextInputAction.done,
+      decoration: const InputDecoration(labelText: 'الاسم الظاهر'),
+      onSubmitted: (_) => Navigator.of(context).pop(_nameController.text.trim()),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.of(context).pop(),
+        child: const Text('إلغاء'),
+      ),
+      FilledButton(
+        onPressed: () => Navigator.of(context).pop(_nameController.text.trim()),
+        child: const Text('حفظ'),
+      ),
+    ],
+  );
+}
 
 class BankakPaymentSheet extends StatefulWidget {
   const BankakPaymentSheet({super.key});
